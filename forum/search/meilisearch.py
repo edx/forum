@@ -111,13 +111,13 @@ class MeilisearchIndexBackend(base.BaseIndexSearchBackend, MeilisearchClientMixi
         m.create_indexes(index_filterables=index_filterables)
 
     def rebuild_indices(
-        self, batch_size: int = 500, extra_catchup_minutes: int = 5
+        self, batch_size: int = 500, extra_catchup_minutes: int = 5, db: str = "all"
     ) -> None:
         """
         Parse model instances and insert them in Meilisearch. Only MySQL-backed
         instances are supported.
 
-        Note that the `extra_catchup_minutes` argument is ignored.
+        Note that the `extra_catchup_minutes` and `db` arguments are ignored.
         """
         self.initialize_indices()
         for Model in MODEL_INDICES:

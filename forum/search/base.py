@@ -37,7 +37,7 @@ class BaseIndexSearchBackend:
         raise NotImplementedError
 
     def rebuild_indices(
-        self, batch_size: int = 500, extra_catchup_minutes: int = 5
+        self, batch_size: int = 500, extra_catchup_minutes: int = 5, db: str = "all"
     ) -> None:
         raise NotImplementedError
 

@@ -189,7 +189,7 @@ class ElasticsearchIndexBackend(
     }
 
     def rebuild_indices(
-        self, batch_size: int = 500, extra_catchup_minutes: int = 5
+        self, batch_size: int = 500, extra_catchup_minutes: int = 5, db: str = "all"
     ) -> None:
         """
         Rebuild the indices by creating new indices, importing data, and managing aliases.
@@ -197,19 +197,26 @@ class ElasticsearchIndexBackend(
         Args:
             batch_size (int): Number of documents to process in each batch.
             extra_catchup_minutes (int): Extra minutes to adjust the start time for catch-up.
+            db (str): Database to import documents from: "all" (MongoDB and MySQL)
+                or "mysql" (MySQL only). The new indices replace the current ones,
+                so with "mysql" any course still on MongoDB is no longer searchable.
         """
+        if db not in ("all", "mysql"):
+            raise ValueError(f"Invalid db {db!r}: expected 'all' or 'mysql'.")
+
         initial_start_time = datetime.now()
 
         # Create new indices and switch aliases
         index_names = self.create_indices()
-        for index_name in index_names:
-            current_batch = 1
-            mongo_model = self.get_index_model_rel(index_name)
-            for response in self._import_to_es_from_mongo(
-                mongo_model, index_name, batch_size
-            ):
-                self.batch_import_post_process(response, current_batch)
-                current_batch += 1
+        if db == "all":
+            for index_name in index_names:
+                current_batch = 1
+                mongo_model = self.get_index_model_rel(index_name)
+                for response in self._import_to_es_from_mongo(
+                    mongo_model, index_name, batch_size
+                ):
+                    self.batch_import_post_process(response, current_batch)
+                    current_batch += 1
 
         for index_name in index_names:
             current_batch = 1
@@ -223,7 +230,7 @@ class ElasticsearchIndexBackend(
         adjusted_start_time = initial_start_time - timedelta(
             minutes=extra_catchup_minutes
         )
-        self.catchup_indices(index_names, adjusted_start_time, batch_size)
+        self.catchup_indices(index_names, adjusted_start_time, batch_size, db)
 
         # Update aliases to point to new indices
         for index_name in index_names:
@@ -250,7 +257,11 @@ class ElasticsearchIndexBackend(
         raise ValueError("Invalid index name")
 
     def catchup_indices(
-        self, index_names: list[str], start_time: datetime, batch_size: int = 100
+        self,
+        index_names: list[str],
+        start_time: datetime,
+        batch_size: int = 100,
+        db: str = "all",
     ) -> None:
         """
         Catch up the indices by importing documents updated after the specified start time.
@@ -259,16 +270,18 @@ class ElasticsearchIndexBackend(
             index_names (list[str]): List of index names to catch up.
             start_time (datetime): The starting time for catching up.
             batch_size (int): Number of documents to process in each batch.
+            db (str): "all" to catch up from MongoDB and MySQL, "mysql" for MySQL only.
         """
-        for index_name in index_names:
-            current_batch = 1
-            mongo_model = self.get_index_model_rel(index_name)
-            mongo_query: dict[str, Any] = {"updated_at": {"$gte": start_time}}
-            for response in self._import_to_es_from_mongo(
-                mongo_model, index_name, batch_size, mongo_query
-            ):
-                self.batch_import_post_process(response, current_batch)
-                current_batch += 1
+        if db == "all":
+            for index_name in index_names:
+                current_batch = 1
+                mongo_model = self.get_index_model_rel(index_name)
+                mongo_query: dict[str, Any] = {"updated_at": {"$gte": start_time}}
+                for response in self._import_to_es_from_mongo(
+                    mongo_model, index_name, batch_size, mongo_query
+                ):
+                    self.batch_import_post_process(response, current_batch)
+                    current_batch += 1
 
         for index_name in index_names:
             current_batch = 1

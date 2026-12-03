@@ -15,7 +15,7 @@ class MockElasticsearchIndexBackend(ElasticsearchIndexBackend):
     """
 
     def rebuild_indices(
-        self, batch_size: int = 500, extra_catchup_minutes: int = 5
+        self, batch_size: int = 500, extra_catchup_minutes: int = 5, db: str = "all"
     ) -> None:
         """Mock method for rebuilding Elasticsearch indices."""
 
