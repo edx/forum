@@ -1,6 +1,7 @@
 """Management command for rebuild forum indices"""
 
 from argparse import ArgumentParser
+from typing import Any
 
 from django.core.management.base import BaseCommand
 
@@ -20,7 +21,8 @@ class Command(BaseCommand):
         Adds command line arguments to the rebuild_forum_indices command.
 
         Args:
-            parser: The argument parser to which the --batch_size and --extra_catchup_minutes arguments are added.
+            parser: The argument parser to which the --batch_size, --extra_catchup_minutes
+                and --db arguments are added.
         """
         parser.add_argument(
             "--batch_size",
@@ -45,7 +47,7 @@ class Command(BaseCommand):
             ),
         )
 
-    def handle(self, *args: list[str], **kwargs: dict[str, int]) -> None:
+    def handle(self, *args: list[str], **kwargs: Any) -> None:
         """
         Handles the execution of the rebuild_indices command.
 
