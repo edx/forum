@@ -16,6 +16,19 @@ Unreleased
 
 *
 
+0.7.7 – 2026-12-03
+******************
+
+Added
+-----
+
+* ``rebuild_forum_indices`` takes ``--db {all,mysql}``. ``--db mysql`` builds
+  the new Elasticsearch indices from MySQL only and does not read MongoDB.
+  Migrating a course to MySQL leaves its data in MongoDB, so without this the
+  rebuild indexed migrated courses twice and filled Elasticsearch (LP-1268).
+  The rebuilt indices replace the current ones, so use ``--db mysql`` only once
+  every course is on MySQL. The default, ``all``, keeps the old behaviour.
+
 0.7.6 – 2026-11-16
 ******************
 
