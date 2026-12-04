@@ -16,6 +16,18 @@ Unreleased
 
 *
 
+0.7.8 – 2026-12-04
+******************
+
+Fixed
+-----
+
+* MySQL backend: a thread or comment can be opened by its old MongoDB id.
+  Notifications and emails sent before a course moved to MySQL link to that
+  id, and opening them failed with "Thread not found" (LP-1610). The id is
+  looked up in the old-to-new id table the migration saved (MongoContent);
+  numeric ids work as before.
+
 0.7.7 – 2026-12-03
 ******************
 

@@ -42,6 +42,7 @@ from forum.backends.mysql.models import (
     HistoricalAbuseFlagger,
     LastReadTime,
     ModerationAuditLog,
+    MongoContent,
     ReadState,
     Subscription,
     UserVote,
@@ -1109,13 +1110,48 @@ class MySQLBackend(AbstractBackend):
             "CommentThread": CommentThread,
             "Comment": Comment,
         }
+        model_class = modelss[model]
 
         try:
-            instance = modelss[model].objects.get(pk=int(obj_id))
+            instance = model_class.objects.get(
+                pk=MySQLBackend._get_mysql_pk(model_class, obj_id)
+            )
         except ObjectDoesNotExist as exc:
             raise ObjectDoesNotExist from exc
 
         return instance.to_dict()
+
+    @staticmethod
+    def _get_mysql_pk(model_class: Any, obj_id: str) -> int:
+        """
+        Return the MySQL primary key for obj_id.
+
+        Content created before its course moved from MongoDB to MySQL is still
+        linked by its 24-character MongoDB id, for example in notifications and
+        emails. The migration saved each MongoDB id with its new MySQL row in
+        MongoContent, so ids that are not numbers are looked up there.
+
+        Raises ObjectDoesNotExist if obj_id is neither a number nor a known
+        MongoDB id of this model.
+        """
+        try:
+            return int(obj_id)
+        except (TypeError, ValueError):
+            pass
+
+        mysql_pk = (
+            MongoContent.objects.filter(
+                mongo_id=obj_id,
+                content_type=ContentType.objects.get_for_model(model_class),
+            )
+            .values_list("content_object_id", flat=True)
+            .first()
+        )
+        if mysql_pk is None:
+            raise model_class.DoesNotExist(
+                f"No {model_class.__name__} with id {obj_id}"
+            )
+        return mysql_pk
 
     @staticmethod
     def find_subscribed_threads(
