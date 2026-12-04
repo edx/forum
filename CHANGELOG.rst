@@ -25,8 +25,11 @@ Fixed
 * MySQL backend: a thread or comment can be opened by its old MongoDB id.
   Notifications and emails sent before a course moved to MySQL link to that
   id, and opening them failed with "Thread not found" (LP-1610). The id is
-  looked up in the old-to-new id table the migration saved (MongoContent);
-  numeric ids work as before.
+  looked up in the old-to-new id table the migration saved (MongoContent),
+  including MongoDB ids made only of digits; numeric ids work as before.
+* MySQL backend: finding a thread's or comment's course by its old MongoDB id
+  no longer raises ``ValueError`` once the course's MongoDB data is gone. It
+  returns the course, or ``None`` for an unknown id.
 
 0.7.7 – 2026-12-03
 ******************
