@@ -5,16 +5,21 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ObjectDoesNotExist
 
+from forum import api as forum_api
 from forum.backends.mysql.api import MySQLBackend as backend
 from forum.backends.mysql.models import (
     AbuseFlagger,
     Comment,
     CommentThread,
     CourseStat,
+    MongoContent,
     Subscription,
 )
 from forum.serializers.thread import ThreadSerializer
+from forum.utils import ForumV2RequestError
 
 User = get_user_model()
 
@@ -866,3 +871,161 @@ def test_restore_anonymous_comment_updates_stats() -> None:
     assert stat.responses == 1
     assert stat.deleted_responses == 0
     assert stat.deleted_threads == 0
+
+
+MIGRATED_MONGO_ID = "6ab1b8a3e2d353a3133b0dd6"
+
+
+def _create_migrated_thread(mongo_id: str = MIGRATED_MONGO_ID) -> CommentThread:
+    """Create a thread as the MongoDB-to-MySQL migration leaves it, with its old id saved."""
+    user = User.objects.create(username="migrated_author")
+    thread = CommentThread.objects.create(
+        author=user,
+        course_id="course-v1:Org+Course+Run",
+        title="Migrated thread",
+        body="Body",
+        thread_type="discussion",
+    )
+    MongoContent.objects.create(
+        mongo_id=mongo_id,
+        content_type=ContentType.objects.get_for_model(CommentThread),
+        content_object_id=thread.pk,
+    )
+    return thread
+
+
+@pytest.mark.django_db
+def test_validate_object_finds_migrated_thread_by_mongo_id() -> None:
+    """A link made before the course moved to MySQL carries the old MongoDB id."""
+    thread = _create_migrated_thread()
+
+    result = backend.validate_object("CommentThread", MIGRATED_MONGO_ID)
+
+    assert result["_id"] == str(thread.pk)
+    assert result["title"] == "Migrated thread"
+
+
+@pytest.mark.django_db
+def test_validate_object_still_finds_thread_by_mysql_id() -> None:
+    thread = _create_migrated_thread()
+
+    result = backend.validate_object("CommentThread", str(thread.pk))
+
+    assert result["_id"] == str(thread.pk)
+
+
+@pytest.mark.django_db
+def test_validate_object_unknown_mongo_id_does_not_exist() -> None:
+    _create_migrated_thread()
+
+    with pytest.raises(ObjectDoesNotExist):
+        backend.validate_object("CommentThread", "0123456789abcdef01234567")
+
+
+@pytest.mark.django_db
+def test_validate_object_ignores_mongo_id_saved_for_another_model() -> None:
+    """A comment's old id must not open the thread whose MySQL id has the same number."""
+    thread = _create_migrated_thread()
+    comment_mongo_id = "fedcba9876543210fedcba98"
+    MongoContent.objects.create(
+        mongo_id=comment_mongo_id,
+        content_type=ContentType.objects.get_for_model(Comment),
+        content_object_id=thread.pk,
+    )
+
+    with pytest.raises(ObjectDoesNotExist):
+        backend.validate_object("CommentThread", comment_mongo_id)
+
+
+@pytest.mark.django_db
+def test_get_thread_api_returns_migrated_thread_for_mongo_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The LMS calls forum_api.get_thread with the id from the link (LP-1610)."""
+    monkeypatch.setattr(
+        "forum.backend.is_mysql_backend_enabled", lambda course_id: True
+    )
+    thread = _create_migrated_thread()
+
+    result = forum_api.get_thread(MIGRATED_MONGO_ID, course_id=thread.course_id)
+
+    assert result["id"] == str(thread.pk)
+    assert result["title"] == "Migrated thread"
+
+
+@pytest.mark.django_db
+def test_get_thread_api_unknown_mongo_id_is_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unknown old id fails like any other missing thread, not with a ValueError."""
+    monkeypatch.setattr(
+        "forum.backend.is_mysql_backend_enabled", lambda course_id: True
+    )
+    thread = _create_migrated_thread()
+
+    with pytest.raises(ForumV2RequestError):
+        forum_api.get_thread("0123456789abcdef01234567", course_id=thread.course_id)
+
+
+def _create_migrated_comment(thread: CommentThread, mongo_id: str) -> Comment:
+    """Create a response on thread as the migration leaves it, with its old id saved."""
+    comment = Comment.objects.create(
+        author=thread.author,
+        course_id=thread.course_id,
+        body="Migrated response",
+        comment_thread=thread,
+    )
+    MongoContent.objects.create(
+        mongo_id=mongo_id,
+        content_type=ContentType.objects.get_for_model(Comment),
+        content_object_id=comment.pk,
+    )
+    return comment
+
+
+@pytest.mark.django_db
+def test_validate_object_finds_migrated_comment_by_mongo_id() -> None:
+    thread = _create_migrated_thread()
+    comment = _create_migrated_comment(thread, "6ab1b8a3e2d353a3133b0dd7")
+
+    result = backend.validate_object("Comment", "6ab1b8a3e2d353a3133b0dd7")
+
+    assert result["_id"] == str(comment.pk)
+    assert result["body"] == "Migrated response"
+
+
+@pytest.mark.django_db
+def test_validate_object_finds_all_digit_mongo_id() -> None:
+    """A MongoDB id can be all digits; it must not be read as a MySQL id."""
+    all_digit_mongo_id = "123456789012345678901234"
+    thread = _create_migrated_thread(mongo_id=all_digit_mongo_id)
+
+    result = backend.validate_object("CommentThread", all_digit_mongo_id)
+
+    assert result["_id"] == str(thread.pk)
+
+
+@pytest.mark.django_db
+def test_get_course_id_by_thread_and_comment_mongo_id_without_mongodb_copy() -> None:
+    """
+    The LMS looks up a thread's or comment's course by id when it has no course id.
+
+    MongoDB is checked first and is empty here, as after a course's MongoDB data
+    is deleted, so the old ids must be resolved in MySQL.
+    """
+    thread = _create_migrated_thread()
+    _create_migrated_comment(thread, "6ab1b8a3e2d353a3133b0dd7")
+
+    assert forum_api.get_course_id_by_thread(MIGRATED_MONGO_ID) == thread.course_id
+    assert (
+        forum_api.get_course_id_by_comment("6ab1b8a3e2d353a3133b0dd7")
+        == thread.course_id
+    )
+
+
+@pytest.mark.django_db
+def test_get_course_id_by_unknown_mongo_id_is_none() -> None:
+    _create_migrated_thread()
+
+    assert backend.get_course_id_by_thread_id("0123456789abcdef01234567") is None
+    assert backend.get_course_id_by_comment_id("0123456789abcdef01234567") is None
